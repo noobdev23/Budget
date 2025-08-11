@@ -1,0 +1,423 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>Zaxch Finance — Sync to Firebase (No Login UI required)</title>
+  <meta name="description" content="Personal finance tracker — local-first with optional Firebase sync (Google Sign-In)." />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;600;700;800&display=swap" rel="stylesheet">
+  <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+
+  <!-- Firebase (compat) - you will paste your Firebase config below -->
+  <script src="https://www.gstatic.com/firebasejs/9.22.2/firebase-app-compat.js"></script>
+  <script src="https://www.gstatic.com/firebasejs/9.22.2/firebase-auth-compat.js"></script>
+  <script src="https://www.gstatic.com/firebasejs/9.22.2/firebase-firestore-compat.js"></script>
+
+  <style>
+    :root{
+      --bg:#f3f9fb; --card:#ffffff; --accent:#0ea57a; --accent-2:#12735a; --muted:#557277; --danger:#ef476f;
+    }
+    *{box-sizing:border-box;font-family:Inter,system-ui,-apple-system,Segoe UI,Roboto,'Helvetica Neue',Arial}
+    html,body{height:100%;margin:0;background:linear-gradient(180deg,#eef9f7 0%, #f6fbff 100%);color:#05323b}
+    .app{max-width:1200px;margin:22px auto;padding:18px;display:grid;grid-template-columns:76px 1fr;gap:18px;align-items:start}
+    .sidebar{background:linear-gradient(180deg,rgba(15,75,60,0.03),rgba(255,255,255,0.6));border-radius:14px;padding:10px;height:86vh;display:flex;flex-direction:column;align-items:center;gap:12px;box-shadow:0 8px 28px rgba(6,40,34,0.06)}
+    .logo{width:56px;height:56px;border-radius:12px;background:linear-gradient(135deg,var(--accent-2),var(--accent));display:flex;align-items:center;justify-content:center;color:white;font-weight:800}
+    .side-btn{width:48px;height:48px;border-radius:12px;background:transparent;border:none;display:flex;align-items:center;justify-content:center;cursor:pointer;color:var(--accent-2)}
+    .side-btn.active{background:linear-gradient(180deg,rgba(14,165,122,0.12),rgba(10,120,95,0.06));box-shadow:inset 0 -2px 0 rgba(0,0,0,0.03)}
+    .main{display:grid;grid-template-rows:auto 1fr;gap:14px}
+    .topbar{display:flex;justify-content:space-between;align-items:center;gap:12px}
+    .title{font-weight:800;font-size:20px}
+    .subtitle{color:var(--muted);font-size:13px}
+    .grid{display:grid;grid-template-columns:1fr 380px;gap:18px}
+    .card{background:var(--card);border-radius:12px;padding:14px;box-shadow:0 8px 24px rgba(6,40,34,0.05);border:1px solid rgba(8,40,34,0.03)}
+    label{display:block;font-size:13px;color:var(--muted);margin-bottom:6px}
+    input[type=text], input[type=number], select, input[type=date]{width:100%;padding:10px;border-radius:10px;border:1px solid rgba(5,50,50,0.06);background:linear-gradient(180deg,rgba(255,255,255,0.9),rgba(246,255,252,0.95));font-size:14px}
+    .row{display:flex;gap:8px;align-items:center}
+    .btn{background:var(--accent-2);color:white;padding:10px 12px;border-radius:10px;border:none;font-weight:700;cursor:pointer}
+    .btn.secondary{background:transparent;color:var(--accent-2);border:1px solid rgba(18,115,90,0.08)}
+    .muted{color:var(--muted);font-size:13px}
+    .small{font-size:13px}
+    .pill{background:rgba(18,115,90,0.06);color:var(--accent-2);padding:6px 10px;border-radius:999px;font-weight:600}
+    .txn{display:flex;justify-content:space-between;align-items:center;padding:10px;border-radius:8px;margin-top:8px;background:linear-gradient(180deg,rgba(14,165,122,0.02),rgba(255,255,255,0.0));border:1px solid rgba(6,40,34,0.03)}
+    .amount.exp{color:var(--danger)} .amount.inc{color:var(--accent-2)}
+    .muted.small{font-size:12px;color:var(--muted)}
+    .footer{margin-top:12px;color:var(--muted);font-size:13px}
+    @media(max-width:980px){.app{grid-template-columns:1fr; padding:12px} .grid{grid-template-columns:1fr} .sidebar{height:auto;flex-direction:row;padding:8px;border-radius:10px} .logo{display:none}}
+  </style>
+</head>
+<body>
+  <div class="app">
+    <aside class="sidebar" aria-hidden="true">
+      <div class="logo">ZF</div>
+      <button class="side-btn active" data-section="dashboard" title="Dashboard">🏠</button>
+      <button class="side-btn" data-section="add" title="New Transaction">➕</button>
+      <button class="side-btn" data-section="reports" title="Reports">📊</button>
+      <div style="flex:1"></div>
+      <div id="authArea" style="text-align:center;width:100%">
+        <div id="userInfo" style="display:none">
+          <div class="muted small" id="userEmail"></div>
+          <button class="btn secondary" id="signOutBtn">Sign out</button>
+        </div>
+        <div id="signInArea">
+          <button class="btn" id="signInBtn">Sign in with Google (optional)</button>
+          <div class="muted small" style="margin-top:6px">Optional: sync to your Firebase</div>
+        </div>
+      </div>
+    </aside>
+
+    <main class="main" role="main">
+      <div class="topbar">
+        <div>
+          <div class="title">Zaxch Finance Tracker</div>
+          <div class="subtitle">Local-first with optional Firebase sync. Sign in to backup/restore.</div>
+        </div>
+        <div style="display:flex;gap:8px;align-items:center">
+          <div class="muted small">Balance: <strong id="currentBalance">Rp 0</strong></div>
+          <button class="btn secondary" id="syncBtn">Sync Now</button>
+          <button class="btn" id="exportCsvBtn">Export CSV</button>
+        </div>
+      </div>
+
+      <div class="grid" id="dashboardView">
+        <section class="card" style="min-height:160px">
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:12px">
+            <div>
+              <label class="small muted">Quick add</label>
+              <div style="display:flex;gap:8px;margin-top:8px">
+                <select id="quickType" style="width:120px"><option value="expense">Expense</option><option value="income">Income</option></select>
+                <input id="quickAmount" type="number" placeholder="Amount" />
+                <input id="quickCategory" type="text" placeholder="Category e.g. Food" />
+                <button class="btn" id="quickAdd">Add</button>
+              </div>
+            </div>
+            <div style="width:360px">
+              <div class="muted small">Month totals</div>
+              <div style="display:flex;gap:12px;margin-top:8px">
+                <div style="flex:1;background:linear-gradient(180deg,#fff,#f7fffb);padding:12px;border-radius:10px;border:1px solid rgba(6,40,34,0.03);text-align:center">
+                  <div class="muted small">Income</div><div id="monthIncome" style="font-weight:800">Rp 0</div>
+                </div>
+                <div style="flex:1;background:linear-gradient(180deg,#fff,#fff7f7);padding:12px;border-radius:10px;border:1px solid rgba(6,40,34,0.03);text-align:center">
+                  <div class="muted small">Expense</div><div id="monthExpense" style="font-weight:800">Rp 0</div>
+                </div>
+              </div>
+            </div>
+          </div>
+          <div style="margin-top:12px"><canvas id="overviewChart" height="110"></canvas></div>
+        </section>
+
+        <aside class="card">
+          <h3 style="margin:0">Add Transaction</h3>
+          <div class="muted small" style="margin-top:6px">Add income or expense with category and date</div>
+          <div style="height:10px"></div>
+          <label>Type</label><select id="txType"><option value="expense">Expense</option><option value="income">Income</option></select>
+          <label style="margin-top:8px">Amount</label><input id="txAmount" type="number" placeholder="e.g. 25000" />
+          <label style="margin-top:8px">Category</label><input id="txCategory" type="text" placeholder="Food, Salary, Transport..." />
+          <label style="margin-top:8px">Date</label><input id="txDate" type="date" value="" />
+          <label style="margin-top:8px">Note (optional)</label><input id="txNote" type="text" placeholder="Dinner, salary August..." />
+          <div style="height:8px"></div>
+          <div style="display:flex;gap:8px"><button class="btn" id="addTxBtn">Add Transaction</button><button class="btn secondary" id="clearAllBtn">Clear All</button></div>
+        </aside>
+
+        <section class="card" style="grid-column:1 / -1; margin-top:8px">
+          <div style="display:flex;justify-content:space-between;align-items:center">
+            <div><h3 style="margin:0">Transactions</h3><div class="muted small">Recent transactions</div></div>
+            <div style="display:flex;gap:8px;align-items:center">
+              <select id="filterMonth"></select>
+              <input id="filterCategory" placeholder="Filter category" />
+              <button class="btn secondary" id="applyFilter">Filter</button>
+              <button class="btn" id="resetFilter">Reset</button>
+            </div>
+          </div>
+          <div class="list" id="txList"></div>
+        </section>
+      </div>
+
+      <div id="walletsView" style="display:none">
+        <div class="grid">
+          <section class="card"><h3 style="margin-top:0">Wallets</h3><div class="muted small">Create separate wallet accounts</div><div style="height:8px"></div><label>Wallet name</label><input id="walletName" placeholder="Cash / Bank ..." /><label style="margin-top:8px">Starting balance</label><input id="walletStart" type="number" placeholder="0" /><div style="height:8px"></div><div style="display:flex;gap:8px"><button class="btn" id="addWalletBtn">Add Wallet</button></div><div style="height:12px"></div><div id="walletsList"></div></section>
+          <section class="card"><h3 style="margin-top:0">Wallet Summary</h3><div id="walletSummary"></div></section>
+        </div>
+      </div>
+
+      <div id="reportsView" style="display:none">
+        <div class="card"><h3 style="margin:0">Reports & Export</h3><div class="muted small">Monthly totals and category breakdown</div><div style="height:12px"></div><div style="display:flex;gap:12px;align-items:center"><label>Choose month</label><select id="reportMonth"></select><button class="btn" id="genReport">Generate</button><button class="btn secondary" id="exportCsvAll">Export All CSV</button></div><div style="height:12px"></div><div style="display:flex;gap:18px"><div style="flex:1"><canvas id="catChart" height="200"></canvas></div><div style="width:320px" id="reportSummary"></div></div></div>
+      </div>
+
+      <div class="footer">Data stays local when offline. Sign in to sync to your Firebase Firestore. See instructions below the app.</div>
+    </main>
+  </div>
+
+  <div style="max-width:1100px;margin:18px auto;padding:12px;background:#fff;border-radius:10px;border:1px solid #eef4f3">
+    <h3 style="margin-top:0">Firebase setup (only needed once)</h3>
+    <ol>
+      <li>Create a Firebase project at <a href="https://console.firebase.google.com/" target="_blank">console.firebase.google.com</a>.</li>
+      <li>In Project settings -> General -> Add app -> Web app. Register and you'll get a config object.</li>
+      <li>Copy the config object and paste it into the <code>FIREBASE_CONFIG</code> variable inside this HTML (see the <strong>CONFIG</strong> section in the script).</li>
+      <li>In Firebase console, enable <strong>Authentication → Sign-in method → Google</strong>.</li>
+      <li>In Firestore Database, create in test mode or setup rules. The app stores under collection <code>users</code> &rarr; &lt;uid&gt; document.</li>
+      <li>Then reload this page and click <em>Sign in with Google</em>.</li>
+    </ol>
+    <div class="muted small">If you want I can paste the exact config snippet for you to replace. I cannot create the Firebase project for you due to account access — but this is quick and only needs a few clicks.</div>
+  </div>
+
+<script>
+/* --------- FIREBASE CONFIG (PASTE YOUR CONFIG HERE) ---------
+Example config you will get from Firebase console (replace values):
+const FIREBASE_CONFIG = {
+  apiKey: \"YOUR_API_KEY\",
+  authDomain: \"your-project.firebaseapp.com\",
+  projectId: \"your-project-id\",
+  storageBucket: \"your-project-id.appspot.com\",
+  messagingSenderId: \"1234567890\",
+  appId: \"1:1234567890:web:abcdefg\",
+};
+------------------------------------------------------------ */
+const FIREBASE_CONFIG = null; // <-- paste your config object here (replace null)
+
+/* ---- initialize firebase if config provided ---- */
+let firebaseReady = false;
+if(FIREBASE_CONFIG){
+  firebase.initializeApp(FIREBASE_CONFIG);
+  // services
+  var auth = firebase.auth();
+  var db = firebase.firestore();
+  firebaseReady = true;
+} else {
+  console.warn('Firebase config not provided — running local-only mode.');
+}
+
+/* ---- local model + UI wiring (based on earlier app) ---- */
+const KEY = 'zaxch_finance_v1';
+
+function read(){ try{return JSON.parse(localStorage.getItem(KEY)||'[]')}catch(e){return []} }
+function saveLocal(data){ localStorage.setItem(KEY, JSON.stringify(data)); }
+function save(data){ saveLocal(data); if(firebaseReady && firebase.auth().currentUser) { saveToCloud(); } }
+
+function uid(){ return 'T'+Math.random().toString(36).slice(2,9).toUpperCase(); }
+function fmt(num){ if(num===0) return 'Rp 0'; const n = Number(num); return 'Rp '+n.toLocaleString(); }
+function todayISO(){ const d=new Date(); return d.toISOString().slice(0,10); }
+
+/* ---- UI init ---- */
+document.getElementById('txDate').value = todayISO();
+populateMonthFilters();
+renderAll();
+
+/* ---- events ---- */
+document.getElementById('addTxBtn').addEventListener('click', ()=>{
+  const type = document.getElementById('txType').value;
+  const amount = Number(document.getElementById('txAmount').value);
+  const category = document.getElementById('txCategory').value.trim() || 'Uncategorized';
+  const date = document.getElementById('txDate').value;
+  const note = document.getElementById('txNote').value.trim();
+  if(!amount || amount<=0){alert('Enter a positive amount'); return;}
+  addTransaction({type, amount, category, date, note});
+  document.getElementById('txAmount').value=''; document.getElementById('txNote').value=''; document.getElementById('txCategory').value='';
+});
+
+document.getElementById('quickAdd').addEventListener('click', ()=>{
+  const type = document.getElementById('quickType').value;
+  const amount = Number(document.getElementById('quickAmount').value);
+  const category = document.getElementById('quickCategory').value.trim() || 'Quick';
+  if(!amount || amount<=0){alert('Enter amount'); return;}
+  addTransaction({type, amount, category, date: todayISO(), note:'Quick add'});
+  document.getElementById('quickAmount').value=''; document.getElementById('quickCategory').value='';
+});
+
+document.getElementById('applyFilter').addEventListener('click', ()=>{ renderTxList(); });
+document.getElementById('resetFilter').addEventListener('click', ()=>{ document.getElementById('filterCategory').value=''; document.getElementById('filterMonth').value='all'; renderTxList(); });
+document.getElementById('clearAllBtn').addEventListener('click', ()=>{ if(confirm('Clear ALL transactions?')){ saveLocal([]); renderAll(); } });
+document.getElementById('exportCsvBtn').addEventListener('click', ()=>{ exportCSV(); });
+document.getElementById('exportCsvAll').addEventListener('click', ()=>{ exportCSV(true); });
+document.getElementById('genReport').addEventListener('click', ()=>{ genReport(); });
+document.getElementById('syncBtn').addEventListener('click', ()=>{ if(!firebaseReady){alert('Firebase not configured. Paste config into the HTML.'); return;} if(!firebase.auth().currentUser){alert('Sign in first to sync.'); return;} saveToCloud(true); });
+
+document.querySelectorAll('.side-btn').forEach(btn=>btn.addEventListener('click', (e)=>{
+  document.querySelectorAll('.side-btn').forEach(b=>b.classList.remove('active'));
+  btn.classList.add('active');
+  showSection(btn.dataset.section);
+}));
+
+// auth buttons
+document.getElementById('signInBtn').addEventListener('click', ()=>{
+  if(!firebaseReady){alert('Firebase not configured. Paste config into the HTML.'); return;}
+  const provider = new firebase.auth.GoogleAuthProvider();
+  firebase.auth().signInWithPopup(provider).catch(err=>alert('Sign-in failed: '+err.message));
+});
+document.getElementById('signOutBtn').addEventListener('click', ()=>{ if(firebaseReady) firebase.auth().signOut(); });
+
+/* ---- core model functions ---- */
+function addTransaction(tx){
+  const arr = read();
+  arr.push({...tx, id: uid(), created: Date.now()});
+  save(arr); renderAll();
+}
+
+function deleteTx(id){
+  if(!confirm('Delete transaction?')) return;
+  const arr = read().filter(t=>t.id!==id); save(arr); renderAll();
+}
+
+/* ---- renderers ---- */
+function renderAll(){
+  renderTxList(); renderStats(); renderCharts(); renderWallets(); populateMonthFilters(); updateBalance();
+}
+
+function renderTxList(){
+  const container = document.getElementById('txList');
+  container.innerHTML='';
+  const arr = read().slice().sort((a,b)=>b.created-a.created);
+  const filterCat = document.getElementById('filterCategory').value.trim().toLowerCase();
+  const filterMonth = document.getElementById('filterMonth').value;
+  const filtered = arr.filter(t=>{
+    if(filterCat && !t.category.toLowerCase().includes(filterCat)) return false;
+    if(filterMonth && filterMonth!=='all'){
+      const [y,m] = filterMonth.split('-'); const d = new Date(t.date); if(d.getFullYear()!=y || (d.getMonth()+1)!=Number(m)) return false;
+    }
+    return true;
+  });
+  if(filtered.length===0){ container.innerHTML = '<div class="muted small">No transactions</div>'; return; }
+  filtered.forEach(t=>{
+    const el = document.createElement('div'); el.className='txn';
+    el.innerHTML = `<div><div style="font-weight:700">${t.category} <span class="muted small">· ${t.date}</span></div><div class="muted small">${t.note||''}</div></div><div style="text-align:right"><div class="amount ${t.type==='expense'?'exp':'inc'}">${t.type==='expense'?'- ':'+ '}${fmt(t.amount)}</div><div style="height:8px"></div><div><button class="btn secondary" onclick="deleteTx('${t.id}')">Delete</button></div></div>`;
+    container.appendChild(el);
+  });
+}
+
+function renderStats(){
+  const arr = read();
+  const now = new Date();
+  const thisMonth = arr.filter(t=>{ const d=new Date(t.date); return d.getMonth()===now.getMonth() && d.getFullYear()===now.getFullYear(); });
+  const income = thisMonth.filter(t=>t.type==='income').reduce((s,i)=>s+i.amount,0);
+  const expense = thisMonth.filter(t=>t.type==='expense').reduce((s,i)=>s+i.amount,0);
+  document.getElementById('monthIncome').innerText = fmt(income);
+  document.getElementById('monthExpense').innerText = fmt(expense);
+}
+
+let overviewChart=null, catChart=null;
+function renderCharts(){
+  const arr = read();
+  const months = [];
+  const now = new Date();
+  for(let i=5;i>=0;i--){ const d = new Date(now.getFullYear(), now.getMonth()-i, 1); months.push({label: d.toLocaleString(undefined,{month:'short',year:'numeric'}), y:d.getFullYear(), m:d.getMonth()+1}); }
+  const incData = months.map(m=> arr.filter(t=>{ const d=new Date(t.date); return d.getFullYear()===m.y && (d.getMonth()+1)===m.m && t.type==='income' }).reduce((s,x)=>s+x.amount,0));
+  const expData = months.map(m=> arr.filter(t=>{ const d=new Date(t.date); return d.getFullYear()===m.y && (d.getMonth()+1)===m.m && t.type==='expense' }).reduce((s,x)=>s+x.amount,0));
+  const ctx = document.getElementById('overviewChart').getContext('2d');
+  if(overviewChart) overviewChart.destroy();
+  overviewChart = new Chart(ctx, { type:'bar', data:{ labels: months.map(m=>m.label), datasets:[{label:'Income', data:incData, backgroundColor:'rgba(18,115,90,0.8)'},{label:'Expense', data:expData, backgroundColor:'rgba(239,71,111,0.9)'}]}, options:{responsive:true, plugins:{legend:{position:'bottom'}}}});
+  renderCategoryChart();
+}
+
+function renderCategoryChart(monthStr){
+  const arr = read();
+  const month = monthStr || document.getElementById('reportMonth').value || `${new Date().getFullYear()}-${String(new Date().getMonth()+1).padStart(2,'0')}`;
+  const [yy,mm] = month.split('-');
+  const filtered = arr.filter(t=>{ const d=new Date(t.date); return (!month)|| (d.getFullYear()==yy && (d.getMonth()+1)==Number(mm)); });
+  const groups = {};
+  filtered.forEach(t=>{ groups[t.category] = (groups[t.category]||0) + (t.type==='expense'?t.amount: -t.amount); });
+  const labels = Object.keys(groups);
+  const values = labels.map(l=> groups[l]);
+  const ctx = document.getElementById('catChart').getContext('2d');
+  if(catChart) catChart.destroy();
+  catChart = new Chart(ctx, { type:'doughnut', data:{ labels, datasets:[{data: values, backgroundColor: labels.map((_,i)=> `hsl(${i*40 % 360} 70% 50%)`) }] ,}, options:{responsive:true,plugins:{legend:{position:'right'}}}});
+  const summary = document.getElementById('reportSummary'); summary.innerHTML='';
+  let totalExpense = filtered.filter(t=>t.type==='expense').reduce((s,x)=>s+x.amount,0);
+  let totalIncome = filtered.filter(t=>t.type==='income').reduce((s,x)=>s+x.amount,0);
+  summary.innerHTML = `<div><strong>Income:</strong> ${fmt(totalIncome)}</div><div style="height:8px"></div><div><strong>Expense:</strong> ${fmt(totalExpense)}</div><div style="height:8px"></div><div><strong>Net:</strong> ${fmt(totalIncome-totalExpense)}</div>`;
+}
+
+function genReport(){ const m = document.getElementById('reportMonth').value; renderCategoryChart(m); }
+
+/* ---- CSV export ---- */
+function exportCSV(all=false){
+  const arr = read();
+  const out = all ? arr : (arr.filter(t=>{ const d=new Date(t.date); const m=document.getElementById('filterMonth').value; if(!m || m==='all') return true; const [y,mm]=m.split('-'); return d.getFullYear()==y && (d.getMonth()+1)==Number(mm); }));
+  if(out.length===0){ alert('No transactions to export'); return; }
+  const rows = [['id','type','amount','category','date','note']].concat(out.map(t=>[t.id,t.type,t.amount,t.category,t.date, (t.note||'') ]));
+  const csv = rows.map(r=> r.map(cell=> `"${String(cell).replace(/"/g,'""')}"`).join(',')).join('\n');
+  const blob = new Blob([csv], {type:'text/csv'});
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a'); a.href=url; a.download = 'transactions_'+Date.now()+'.csv'; document.body.appendChild(a); a.click(); a.remove(); URL.revokeObjectURL(url);
+}
+
+/* ---- FIRESTORE SYNC ---- */
+async function saveToCloud(force=false){
+  if(!firebaseReady || !firebase.auth().currentUser) return;
+  const uid = firebase.auth().currentUser.uid;
+  const data = { items: read(), updated: firebase.firestore.FieldValue.serverTimestamp() };
+  try{
+    await db.collection('users').doc(uid).set(data, {merge:true});
+    alert('Synced to Firebase');
+  }catch(e){ alert('Save to cloud failed: '+e.message); }
+}
+
+async function loadFromCloud(){
+  if(!firebaseReady || !firebase.auth().currentUser) return null;
+  const uid = firebase.auth().currentUser.uid;
+  try{
+    const doc = await db.collection('users').doc(uid).get();
+    if(!doc.exists) return null;
+    const d = doc.data();
+    return d;
+  }catch(e){ console.error('Load from cloud failed', e); return null; }
+}
+
+/* ---- auth handling + sync logic ---- */
+if(firebaseReady){
+  firebase.auth().onAuthStateChanged(async user=>{
+    if(user){
+      document.getElementById('signInArea').style.display='none';
+      document.getElementById('userInfo').style.display='block';
+      document.getElementById('userEmail').innerText = user.email;
+      // load cloud and merge or decide
+      const cloud = await loadFromCloud();
+      const local = read();
+      if(cloud && cloud.items && cloud.updated){
+        // if cloud is newer (rough heuristic) use cloud, else keep local and push
+        // Note: serverTimestamp is not directly comparable; we'll prefer cloud if local empty or user confirms
+        if(local.length===0){
+          if(confirm('Found cloud backup. Restore cloud data to this device?')){
+            saveLocal(cloud.items); renderAll();
+          }
+        } else {
+          if(confirm('Cloud backup found. Overwrite cloud with local or restore cloud? Click OK to restore cloud, Cancel to overwrite cloud with local.')){
+            saveLocal(cloud.items); renderAll();
+          } else {
+            saveToCloud(true);
+          }
+        }
+      } else {
+        // no cloud data – push local
+        await saveToCloud(true);
+      }
+    } else {
+      document.getElementById('signInArea').style.display='block';
+      document.getElementById('userInfo').style.display='none';
+    }
+  });
+} // end firebaseReady block
+
+/* ---- wallet functions ---- */
+function readWallets(){ try{return JSON.parse(localStorage.getItem('zaxch_wallets')||'[]')}catch(e){return []} }
+function renderWallets(){ const el = document.getElementById('walletsList'); el.innerHTML=''; const wallets = readWallets(); if(wallets.length===0) el.innerHTML = '<div class=\"muted small\">No wallets</div>'; wallets.forEach(w=>{ const d = document.createElement('div'); d.className='txn'; d.innerHTML = `<div><strong>${w.name}</strong><div class=\"muted small\">ID: ${w.id}</div></div><div class=\"amount inc\">${fmt(w.balance)}</div>`; el.appendChild(d); }); const summ = document.getElementById('walletSummary'); summ.innerHTML=''; if(wallets.length) summ.innerHTML = wallets.map(w=>`<div class=\"muted small\">${w.name}: ${fmt(w.balance)}</div>`).join(''); }
+
+/* ---- helpers ---- */
+function populateMonthFilters(){
+  const sel = document.getElementById('filterMonth'); const report = document.getElementById('reportMonth');
+  const arr = read();
+  const months = new Set(arr.map(t=> { const d=new Date(t.date); return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}`;}));
+  const opts = ['all', ...Array.from(months).sort().reverse()];
+  sel.innerHTML = ''; report.innerHTML='';
+  opts.forEach(o=>{ const t = o==='all' ? 'All' : (new Date(o+'-01')).toLocaleString(undefined,{month:'short', year:'numeric'}); sel.appendChild(Object.assign(document.createElement('option'),{value:o,text:t})); report.appendChild(Object.assign(document.createElement('option'),{value:o,text:t})); });
+  if(!sel.querySelector('option[value=\"all\"]')) sel.prepend(Object.assign(document.createElement('option'),{value:'all',text:'All'}));
+  if(!report.querySelector('option')) report.prepend(Object.assign(document.createElement('option'),{value:`${new Date().getFullYear()}-${String(new Date().getMonth()+1).padStart(2,'0')}`,text:'This month'}));
+}
+
+function updateBalance(){ const arr = read(); const balance = arr.reduce((s,t)=> s + (t.type==='income'?t.amount: -t.amount), 0); document.getElementById('currentBalance').innerText = fmt(balance); }
+
+/* ---- startup render ---- */
+function renderCategoryChart(){ renderCharts(); }
+window.addEventListener('load', ()=>{ renderAll(); });
+
+</script>
+</body>
+</html>
